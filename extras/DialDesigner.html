@@ -1,0 +1,617 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Z10 · 六款时钟表盘</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1032px;padding:clamp(14px,3vw,32px) 16px;color:#192c2b;background:#f3f3ed;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+header,form,.controls,footer,figcaption{display:flex;align-items:center;flex-wrap:wrap;gap:12px 16px}header,footer,figcaption{justify-content:space-between}
+header{border-bottom:1px solid #c6d3cb;padding-bottom:14px;margin-bottom:18px}
+h1,h2{margin:0;font-size:clamp(20px,2.6vw,26px);font-weight:700;letter-spacing:.03em}
+h2{font-size:18px}small,footer,p{font-size:13px;color:#45615d}
+figure{margin:0;min-width:0;flex:1 0 60%;max-width:592px}figcaption{padding-bottom:8px}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:white}
+button,input{font:inherit;border-radius:5px;padding:6px 10px;max-width:100%;color:inherit;accent-color:#195345;background:white;border:1px solid #b7c7bd}
+button{cursor:pointer}button:hover{border-color:#195345}
+button:focus-visible,input:focus-visible{outline:2px solid #24624e;outline-offset:3px}
+button.primary,#auto[aria-pressed=true]{color:white;background:#195345;border-color:#195345}
+main{display:flex;align-items:center;gap:20px 32px;flex-wrap:wrap}
+section{flex:1 1 300px}form{gap:12px;margin:8px 0 16px}
+label{display:inline-flex;align-items:center;gap:6px}
+.controls{gap:8px}
+#choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:12px 0 24px}
+#choices button{padding:8px 8px 5px;border:1px solid #ced8ce;background:white;border-radius:6px;overflow:hidden}
+#choices span{display:block;margin:7px 0 1px;font-size:14px}
+#choices button[aria-pressed=true]{border-color:#195345;box-shadow:0 0 0 1px #195345;color:#195345;font-weight:700}
+#choices button:hover{border-color:#195345}
+h2.gallery{border-top:1px solid #c6d3cb;padding-top:16px;margin-top:24px}
+footer{margin-top:16px;border-top:1px solid #c6d3cb;padding-top:16px}
+p{margin:12px 0 0}
+@media(max-width:760px){#choices{grid-template-columns:1fr 1fr}figure{max-width:none}main{display:block}section{padding-top:10px}#choices{gap:9px}}
+</style>
+<header><h1>时钟表盘</h1><small>Z10 T5　/　2.9 英寸　/　296 × 128</small></header>
+<main>
+<figure><figcaption><h2 id="picked"></h2><small id="mode"></small></figcaption><canvas id="view" width="296" height="128" aria-label="当前表盘"></canvas></figure>
+<section>
+<form onsubmit="return false">
+<label>日期 <input id="date" type="date" value="2026-12-16" min="1970-01-01" max="9999-12-31"></label>
+<label>时间 <input id="time" type="time" value="08:26"></label>
+<label><input id="half" type="checkbox"> 12 小时制</label><label><input id="wifi" type="checkbox" checked> 联网</label>
+</form>
+<div class="controls"><button id="now">当前时间</button><button id="dusk">切换昼夜</button></div>
+<div class="controls" style="margin-top:10px"><button id="auto">模拟整点轮换</button><button id="next" class="primary">下一个整点 →</button></div>
+<p>每 6 小时随机排列六款表盘，相邻整点不重复。此页模拟一组随机顺序，真机按设备独立排列。</p>
+</section></main>
+<h2 class="gallery">选择一款预览</h2><div id="choices"></div>
+<footer><span>06:00 切日景　·　18:00 切夜景　·　离线预览</span><div class="controls"><button id="save">导出原尺寸 PNG</button><button id="code">导出固件字模</button></div></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+// Rows use one byte per eight pixels, most significant bit first, as in GFX drawBitmap.
+function raster(w,h) {
+  const rows=new Uint8Array(Math.ceil(w/8)*h), pitch=Math.ceil(w/8);
+  const ok=(x,y)=>x>=0&&x<w&&y>=0&&y<h;
+  function pixel(x,y,c=1) {
+    x=Math.round(x);y=Math.round(y); if(!ok(x,y))return;
+    const i=y*pitch+(x>>3), bit=128>>(x&7);
+    if(c)rows[i]|=bit;else rows[i]&=~bit;
+  }
+  function read(x,y) { return ok(x,y)&&!!(rows[y*pitch+(x>>3)]&(128>>(x&7))); }
+  function rect(x,y,a,b,c=1) {for(let j=0;j<b;j++)for(let i=0;i<a;i++)pixel(x+i,y+j,c);}
+  function line(x0,y0,x1,y1,c=1) {
+    const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0));
+    for(let i=0;i<=n;i++)pixel(x0+(x1-x0)*i/(n||1),y0+(y1-y0)*i/(n||1),c);
+  }
+  function path(coords,c=1) {for(let i=2;i<coords.length;i+=2)line(coords[i-2],coords[i-1],coords[i],coords[i+1],c)}
+  function disk(cx,cy,r,c=1){for(let y=0;y<h;y++)for(let x=0;x<w;x++)if((x-cx)**2+(y-cy)**2<=r*r)pixel(x,y,c)}
+  function stamp(g,dx,dy,c=1){for(let y=0;y<g.h;y++)for(let x=0;x<g.w;x++)if(g.read(x,y))pixel(x+dx,y+dy,c)}
+  return {w,h,rows,pixel,read,rect,line,path,disk,stamp};
+}
+// Original 38 x 90 tabular outlines. White counters are drawn with the even-odd rule.
+const outlines=[
+'M19 0Q38 0 38 20V70Q38 90 19 90Q0 90 0 70V20Q0 0 19 0Z M19 13Q14 13 14 19V71Q14 77 19 77Q24 77 24 71V19Q24 13 19 13Z',
+'M14 1H27V76H36V89H2V76H12V23H2V12Q11 10 14 1Z',
+'M0 30V20Q0 0 19 0Q38 0 38 20V25C38 42 16 61 15 76H37V89H0V79C0 59 24 38 24 25V19Q24 13 19 13Q14 13 14 19V30Z',
+'M0 27V19Q0 0 19 0Q37 0 37 18V30Q37 41 29 44Q38 47 38 59V71Q38 90 19 90Q0 90 0 71V60H14V71Q14 77 19 77Q24 77 24 71V58Q24 51 17 51H11V38H17Q23 38 23 31V19Q23 13 18.5 13Q14 13 14 19V27Z',
+'M16 1H33V56H38V69H33V89H19V69H0V56Z M19 25L10 56H19Z',
+'M2 1H36V14H15L14 34Q18 30 24 30Q38 30 38 48V70Q38 90 19 90Q0 90 0 71V61H14V71Q14 77 19 77Q24 77 24 71V50Q24 44 19 44Q14 44 14 50V52H1Z',
+'M38 25H24V19Q24 13 19 13Q14 13 14 19V36Q18 32 24 32Q38 32 38 50V70Q38 90 19 90Q0 90 0 70V20Q0 0 19 0Q38 0 38 19Z M19 45Q14 45 14 51V71Q14 77 19 77Q24 77 24 71V51Q24 45 19 45Z',
+'M1 1H38V14C29 36 22 61 22 89H7C8 61 14 36 23 14H1Z',
+'M19 0Q37.5 0 37.5 18V29Q37.5 40 30 44Q38 48 38 59V71Q38 90 19 90Q0 90 0 71V59Q0 48 8 44Q.5 40 .5 29V18Q.5 0 19 0Z M19 13Q14 13 14 19V32Q14 38 19 38Q24 38 24 32V19Q24 13 19 13Z M19 50Q14 50 14 56V71Q14 77 19 77Q24 77 24 71V56Q24 50 19 50Z',
+'M0 65H14V71Q14 77 19 77Q24 77 24 71V54Q20 58 14 58Q0 58 0 40V20Q0 0 19 0Q38 0 38 20V70Q38 90 19 90Q0 90 0 71Z M19 13Q14 13 14 19V39Q14 45 19 45Q24 45 24 39V19Q24 13 19 13Z'
+];
+function numeral(k,w,h) {
+  const m=raster(w,h),canvas=document.createElement('canvas'),scale=6;
+  canvas.width=w*scale;canvas.height=h*scale;
+  const c=canvas.getContext('2d',{willReadFrequently:true});
+  c.scale(w*scale/38,h*scale/90); c.fill(new Path2D(outlines[k]),'evenodd');
+  const data=c.getImageData(0,0,canvas.width,canvas.height).data;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    let ink=0;
+    for(let j=0;j<scale;j++)for(let i=0;i<scale;i++)ink+=data[((y*scale+j)*canvas.width+x*scale+i)*4+3];
+    m.pixel(x,y,ink>=scale*scale*121);
+  }
+  return m;
+}
+const large=outlines.map((_,i)=>numeral(i,38,90)), small=outlines.map((_,i)=>numeral(i,9,15));
+const colon=raster(12,90);colon.disk(5.5,25.5,6);colon.disk(5.5,62.5,6);
+const period=raster(4,15);period.rect(0,11,4,4);for(const x of [0,3])for(const y of [11,14])period.pixel(x,y,0);
+function weekday(n){
+  const m=raster(56,20),{pixel:p,rect:r,path:l}=m;
+  r(2,0,52,20);r(0,2,56,16);r(1,1,54,18);
+  const hz=(x,y,w,t=2)=>r(x,y,w,t,0),vt=(x,y,h,t=2)=>r(x,y,t,h,0);
+  // 星
+  hz(6,3,12,1);hz(6,6,12,1);hz(6,9,12,1);vt(6,3,7);vt(16,3,7);
+  vt(11,10,8);hz(6,11,13,1);hz(6,14,12,1);hz(4,16,16);l([7,10,5,13,4,13],0);l([8,10,6,13],0);
+  // 期
+  hz(20,5,9,1);hz(20,13,9,1);vt(21,3,11);vt(26,3,11);hz(22,8,5,1);hz(22,10,5,1);
+  l([23,14,21,17,20,17],0);l([22,14,20,17],0);l([25,14,27,16],0);l([26,14,28,16],0);
+  hz(29,3,7);vt(29,3,11);vt(34,3,15);hz(30,8,5,1);hz(30,12,5,1);hz(32,16,4);
+  l([29,13,28,17],0);l([30,13,29,17],0);
+  const x=38;
+  r(19,15,1,3);r(28,14,1,2);
+  switch(n){
+   case 0:hz(x+2,3,12);hz(x+2,9,12);hz(x+2,15,12);vt(x+2,3,15);vt(x+12,3,15);break;
+   case 1:hz(x,9,15);break;
+   case 2:hz(x+1,5,13);hz(x,14,15);break;
+   case 3:hz(x+1,4,13);hz(x+2,9,11);hz(x,15,15);break;
+   case 4:hz(x,4,15);vt(x,4,13);vt(x+13,4,13);hz(x,15,15);vt(x+8,5,7);hz(x+8,11,6);
+     l([x+5,5,x+5,9,x+2,12],0);l([x+6,5,x+6,9,x+3,12],0);break;
+   case 5:hz(x+1,4,13);hz(x+1,9,12);hz(x,15,15);vt(x+11,9,8);
+     for(let i=0;i<3;i++)l([x+5+i,5,x+3+i,15],0);break;
+   case 6:hz(x,7,15);l([x+6,3,x+8,6],0);l([x+7,3,x+9,6],0);
+     for(let i=0;i<3;i++){l([x+4+i,11,x+i,17],0);l([x+9+i,11,x+13+i,17],0)}break;
+  }
+  return m;
+}
+const weeks=Array.from({length:7},(_,i)=>weekday(i));
+function wifi(on){
+  const m=raster(21,18);
+  for(let y=0;y<18;y++)for(let x=0;x<21;x++){
+    const d=Math.hypot(x-10,y-15);
+    if((d<=2.1||(Math.abs(x-10)<=(15-y)*1.08&&(d>4&&d<=7||d>9&&d<=12||d>14&&d<=16))))m.pixel(x,y);
+  }
+  if(!on){for(let i=0;i<15;i++)m.rect(i+1,i,6,1,0);for(let i=0;i<16;i++)m.rect(i+1,i+1,3,1)}
+  return m;
+}
+const radios=[wifi(false),wifi(true)];
+function scene(night){
+  const m=raster(108,128),{pixel:p,rect:r,path:l,line:ln,disk:d}=m;
+  let seed=57;
+  function random(){seed=(seed*16807)%2147483647;return seed/2147483647;}
+  function star(x,y){r(x-1,y,3,1);r(x,y-2,1,5)}
+  if(night){
+    d(29,21,14);d(35,17,13,0);
+    star(9,27);star(46,21);star(60,29);star(91,10);
+    for(const [x,y] of [[10,11],[41,7],[43,31],[52,13],[20,40],[51,34],[79,14],[99,22],[67,20],[28,29]])p(x,y);
+  }else{
+    d(31,21,14);
+    l([3,21,4,20,11,20,10,18,12,17,20,17,22,18,21,20,24,20,24,21,3,21]);
+    r(12,18,9,2,0);r(6,20,17,1,0);r(18,19,14,1,0);
+    l([40,25,50,25,52,26,50,27,46,27,47,28,46,29,35,29]);
+    r(34,26,16,1,0);r(29,28,17,1,0);
+  }
+  // Broken mountain ridges. A short shadow falloff keeps the lake unprinted.
+  function ridge(points, depth, amount, jag=1, rock=false){
+    let a=0;
+    for(let x=points[0];x<=points[points.length-2];x++){
+      while(x>points[a+2])a+=2;
+      let y=Math.round(points[a+1]+(points[a+3]-points[a+1])*(x-points[a])/(points[a+2]-points[a])+(random()-.5)*jag);
+      if(rock) {
+        for(let j=y;j<125;j++)if(j<123||random()>.2)p(x,j);
+        continue;
+      }
+      for(let j=0;j<depth;j++){
+        if(j<depth*.7)p(x,y+j,0);
+        if(j===0||random()<amount*((depth-j)/depth)**2)p(x,y+j);
+      }
+    }
+  }
+  ridge([1,62,7,58,10,59,17,54,20,53,24,56,31,55,36,56],7,.46);
+  ridge([3,70,12,65,16,65,25,57,30,55,35,48,38,47,43,41,47,44,50,44,59,49,64,49],15,.58,2);
+  l([19,63,34,53,36,49,38,49,43,41,45,43,45,45,53,53]);
+  l([32,57,36,54,37,51,41,46,40,49,37,53]);
+  l([43,43,47,50,52,54,48,49,45,44,51,48,53,47]);
+  ridge([31,64,43,55,49,48,55,45,61,37,64,37,67,33,71,35,75,31,79,25,82,25,85,22,88,23,91,27,94,28,99,32,102,31,108,36],17,.21,1.8);
+  l([33,64,44,55,48,49,55,46,61,38,64,38,68,34,72,36,81,26,84,25,86,22,90,27,93,28,100,33,102,32,107,37]);
+  l([46,56,53,49,55,48,56,45,61,39,58,45,62,41]);
+  l([54,55,63,46,64,42,68,37,65,45,72,37,77,33,82,26,78,34,80,33,76,37]);
+  l([67,45,72,38,74,38,81,30,86,24,86,27,83,31,87,28,90,34,96,39]);
+  l([81,37,85,31,84,36,88,32,95,40,91,34,95,36,101,43]);
+  for(const [x,y,w] of [[86,23,12],[88,24,15],[92,29,14],[96,31,12],[101,32,7],[67,34,6],[45,44,7]]){
+    for(let j=0;j<w;j++)for(let i=0;i<5;i++)if(random()<(1-j/w)*(1-i/7))p(x+j,y+j+i);
+  }
+  ridge([37,68,46,62,50,60,55,57,59,57,64,51,68,51,72,45,77,44,81,40,84,41,87,44,93,45,96,48,101,48,107,51],19,.4,2);
+  l([45,64,51,60,58,59,60,56,64,52,68,52,72,46,77,45,81,41,88,46,92,46,98,51]);
+  l([66,56,72,50,70,55,75,48,78,46,76,51,81,45,86,50,82,44,90,52]);
+  l([77,55,80,51,83,54,80,49,86,54,89,54,93,58]);
+  ridge([54,68,58,64,63,62,68,58,72,58,78,53,87,60,92,61,95,63],8,.7);
+  ridge([13,74,21,72,26,70,30,71,37,68,42,70,54,74],6,.90);
+  for(let i=0;i<78;i++)p(17+Math.floor(random()*32),72+Math.floor(random()*2));
+  for(const [x,y,w] of [[6,76,6],[11,75,8],[17,76,33],[52,76,5],[22,78,7],[31,78,16],[26,80,16],[32,82,5],[2,95,9],[5,97,4],[13,95,5],[36,95,9],[43,97,4],[9,99,12],[33,99,7],[13,102,3],[1,121,9],[9,119,8],[18,121,5],[4,124,9]])r(x,y,w,1);
+  // Mast, two sails, hull and rippled reflection.
+  l([10,93,15,94,24,94,30,93,27,96,14,96,10,93]);
+  r(14,94,14,2);r(21,80,1,15);
+  l([21,81,15,85,13,92,21,92,21,81,23,83,25,92,21,92]);
+  ln(15,86,21,87);ln(14,89,21,90);ln(22,86,23,86);ln(22,89,24,89);
+  for(const [x,y,w] of [[14,98,16],[17,100,7],[26,100,3],[16,102,11],[19,104,4],[24,104,2],[18,106,6],[21,108,2],[20,110,1]])r(x,y,w,1);
+  // Foreground rock, pine silhouette and needles.
+  ridge([19,124,26,122,30,118,34,118,40,114,47,115,50,117,55,115,62,116,66,112,69,112,73,106,79,103,83,104,91,98,94,96,99,97,104,92,107,92],0,0,1.9,true);
+  for(const a of [[30,123,37,118,44,117,36,121,35,123],[47,123,52,119,57,119,60,117],[60,123,68,117,73,116,78,107,86,104,81,109,74,113,71,121],[75,122,83,115,80,116,85,111],[83,120,93,106,100,102,107,102],[87,119,94,112,99,111,107,106],[96,123,102,118,106,118],[77,114,79,110],[92,124,101,114],[55,122,64,119]])l(a,0);
+  for(let j=0;j<56;j++)p(64+Math.round(random()*42),116+Math.round(random()*7),0);
+  function canopy(cx,y,width,height){
+    for(let x=-width;x<=width;x++){
+      let top=y-Math.round(height*(1-(x/width)**2))+(Math.floor(random()*3)-1);
+      ln(cx+x,top,cx+x,y+(random()>.45?0:-1));
+      if(random()>.62)p(cx+x,top-1);
+      if(random()>.66)p(cx+x,y+1);
+    }
+    l([cx-width,y,cx-1,y+2,cx+width,y]);
+  }
+  function branch(a,width=1){for(let j=0;j<width;j++)l(a.map((v,i)=>i%2?v:v+j))}
+  branch([84,106,88,104,89,101,84,95,83,90,87,85,91,83,92,78,89,75,89,71],3);
+  l([84,105,89,103,90,100,85,95,85,92],0);
+  branch([86,89,81,85,77,86,73,83,68,83,62,86,59,86,55,89,50,89],2);
+  branch([85,94,91,91,95,89,100,90,104,88],2);
+  branch([90,84,94,80,98,79,101,77],2);
+  branch([91,77,86,75,81,75,78,72],2);
+  l([89,74,91,71,96,69,97,67]);l([60,87,57,84]);l([83,75,81,71]);l([75,85,72,81]);
+  for(const a of [[95,67,9,4],[101,69,5,2],[86,70,6,3],[75,73,8,3],[81,72,7,4],[102,78,8,4],[71,82,9,4],[62,85,6,3],[52,89,8,3],[102,89,7,3],[93,92,4,2]])canopy(...a);
+  branch([53,117,55,114,52,111,54,108,51,106],2);l([53,112,49,110,43,110]);l([54,110,57,107,61,107]);
+  canopy(54,105,6,3);canopy(44,109,5,2);canopy(59,108,4,2);
+  return m;
+}
+const scenes=[scene(false),scene(true)];
+function marker(i){
+  const m=raster(25,12),{path:l,pixel:p,rect:r}=m;
+  if(i===0){l([0,7,2,7,4,9,6,7,8,7]);p(4,10);l([12,3,14,3,16,5,18,3,20,3]);p(16,6)}
+  else if(i===1){for(const [x,y] of [[2,8],[9,2],[19,9]]){r(x-1,y,3,1);r(x,y-1,1,3)}}
+  else {
+    if(i===2){r(1,3,2,8);r(7,3,2,8);r(2,1,6,2);r(3,6,4,2)}
+    else {r(1,1,2,10);r(3,1,5,2);r(3,6,5,2);r(7,2,2,5)}
+    r(12,1,2,10);r(21,1,2,10);for(let j=0;j<3;j++){l([13+j,1,16+j,7]);l([19+j,1,16+j,7])}
+  }
+  return m;
+}
+const sky=Array.from({length:4},(_,i)=>marker(i));
+const names=['山水轻舟','海岸灯塔','翻页钟','双显指针','窗边猫','城市列车'];
+// A tiny drawing kit for hand-placed monochrome artwork.
+function pen(m){
+  const {pixel:p,rect:r,path:l,disk:d,line:q}=m;
+  const poly=(pts,ink=1)=>{
+    let lo=m.h,hi=0;
+    for(let i=1;i<pts.length;i+=2){lo=Math.min(lo,pts[i]);hi=Math.max(hi,pts[i])}
+    for(let y=lo;y<=hi;y++){
+      const edges=[];
+      for(let i=0,j=pts.length-2;i<pts.length;j=i,i+=2){
+        const a=pts[i+1],b=pts[j+1];
+        if((a>y)!=(b>y))edges.push(pts[i]+(pts[j]-pts[i])*(y-a)/(b-a));
+      }
+      edges.sort((a,b)=>a-b);
+      for(let j=0;j+1<edges.length;j+=2)q(Math.ceil(edges[j]),y,Math.floor(edges[j+1]),y,ink);
+    }
+    l([...pts,pts[0],pts[1]],ink)
+  };
+  function round(x,y,w,h,rad,ink=1){
+    for(let i=0;i<h;i++){
+      const v=Math.max(0,rad-0.5-Math.min(i,h-i-1)),k=Math.round(rad-Math.sqrt(rad*rad-v*v));
+      r(x+k,y+i,w-2*k,1,ink)
+    }
+  }
+  function sparkle(x,y,size=2,c=1){
+    r(x-size,y,size*2+1,1,c);r(x,y-size,1,size*2+1,c);
+    if(size>=3)r(x-1,y-1,3,3,c)
+  }
+  function gull(x,y,w=4){l([x-w,y,x-2,y,x,y+2,x+2,y,x+w,y]);p(x,y+3)}
+  return {p,r,l,d,q,poly,round,sparkle,gull};
+}
+function beacon(night){
+  const m=raster(108,128),{p,r,l,d,q,poly,sparkle,gull}=pen(m);
+  // The beam broadens across the bay. Both variants leave the upper right clear.
+  if(night){
+    d(22,21,12);d(26,16,11,0);
+    for(const [x,y,s] of [[41,9,2],[11,39,1],[69,26,2],[94,52,1],[56,20,1]])sparkle(x,y,s);
+    for(const [x,y] of [[7,16],[33,34],[47,25],[77,51],[5,56],[87,28],[100,49],[98,68],[58,6]])p(x,y);
+    q(53,36,105,23);q(53,40,105,46);
+    for(let x=58;x<105;x+=3){p(x,38-Math.floor((x-55)/5));p(x,39+Math.floor((x-55)/12))}
+  }else{
+    d(20,21,12);r(2,23,24,2,0);r(17,27,17,1,0);
+    l([2,23,8,23,10,21,16,21]);q(27,27,37,27);
+    gull(78,36,6);gull(89,31);gull(87,42,3);
+    l([1,52,9,52,12,49,18,49,21,46,25,46,29,50,34,50]);
+    q(5,55,21,55);q(24,55,28,55);
+  }
+  // Horizon, wavelets and a small yacht.
+  q(0,82,105,82);q(0,84,65,84);
+  for(let i=0;i<52;i++){
+    const x=(i*67+31)%98,y=86+(i*13+(i%5)*3)%38;
+    q(x,y,Math.min(105,x+2+(i*7)%9),y);
+  }
+  poly([78,81,91,81,89,83,81,83]);q(85,67,85,80);poly([83,70,83,79,78,79]);l([87,71,90,79,87,79]);
+  for(let i=0;i<7;i++)r(82+i%3,85+i*2,7-i,1);
+  // Low keeper's house.
+  r(12,72,31,17);r(14,74,27,13,0);
+  poly([8,74,19,63,38,63,46,74]);poly([13,73,20,66,26,73],0);
+  r(17,78,5,10);r(27,76,4,5);r(34,76,4,5);r(25,59,4,7);
+  // Tapered striped daymark, lantern room and gallery.
+  poly([40,46,55,46,63,89,33,89]);poly([42,47,53,47,60,87,36,87],0);
+  poly([39,56,57,51,59,59,38,65]);poly([37,74,60,68,61,76,35,84]);
+  r(46,50,3,4);r(46,65,3,5);r(45,81,5,8);
+  r(35,44,25,3);r(37,41,21,1);for(let x=36;x<61;x+=4)r(x,40,1,5);
+  r(40,33,15,10);r(42,34,11,7,0);r(44,34,1,7);r(50,34,1,7);
+  poly([37,32,47,25,57,32]);r(47,20,1,7);d(47,20,1.3);
+  if(night)sparkle(47,37,2);
+  // Foreground crags and breaking surf.
+  poly([0,80,8,83,17,86,29,86,42,88,56,87,64,90,67,95,74,98,68,103,59,104,54,110,44,109,40,116,35,118,29,124,0,126]);
+  for(const a of [[5,88,18,91,28,90,37,92],[12,94,19,93,33,96],[36,92,47,91,50,94,60,92],[53,94,63,93,66,97,71,99],[29,100,44,94,47,95,42,99],[13,103,26,98,24,102,29,100],[57,98,49,102,44,107],[36,105,25,113,24,118,20,120],[0,117,15,105,11,111],[5,113,16,108],[45,100,39,103,36,111],[62,100,56,101,51,107]])l(a,0);
+  for(let i=0;i<55;i++)p((i*17)%38,94+(i*i*3)%25,0);
+  poly([46,119,54,114,60,114,63,118,71,121,44,121]);l([49,118,55,115,59,115],0);
+  return m;
+}
+function windowCat(night){
+  const m=raster(108,128),{p,r,l,d,q,poly,round,sparkle,gull}=pen(m);
+  // Arched window, a distant skyline and a pot of leaves.
+  d(54,49,43);r(11,48,87,62);
+  if(!night){d(54,49,38,0);r(16,49,77,57,0)}
+  else {d(68,37,12,0);d(63,32,11);for(const a of [[32,37,2],[51,19,1],[42,48,3],[84,51,1],[60,56,2],[22,62,1],[79,25,1]])sparkle(...a,0);
+    for(const [x,y] of [[48,26],[32,56],[38,25],[21,48],[87,63],[59,40],[72,52],[28,45],[80,40],[61,22],[45,38],[90,55]])p(x,y,0)
+  }
+  if(!night){d(68,34,11);r(58,37,15,2,0);gull(36,34);gull(46,27,3);
+    l([17,52,24,52,26,49,33,49,36,46,40,46,43,50,46,50,49,53,56,53]);q(22,55,45,55);
+    l([60,51,69,51,72,49,78,49,81,51,92,51]);q(72,54,87,54);
+  }
+  for(let i=0;i<8;i++){
+    const x=16+i*10, y=69+(i*13)%11;
+    r(x,y,9,106-y);q(x,y-1,x+8,y-1,night?0:1);if(i%3===0)r(x+3,y-5,3,5,night?0:1);
+    for(let j=0;j<3;j++)r(x+2+j*2,y+3+(i+j)%3,1,2,0)
+  }
+  r(12,61,84,3);r(15,105,81,4);r(4,108,101,4);r(8,114,93,1);
+  // Backlit cat with white edge, pointed ears and a curled tail.
+  function silhouette(halo){
+    const c=halo?0:1,k=halo?2:0;
+    d(53,72,13+k,c);d(54,94,16+k,c);d(47,98,11+k,c);
+    poly([40-k,70,40-k,53-k,50,61-k,57,61-k,66+k,53-k,66+k,71],c);
+    r(38-k,98,32+2*k,10,c);
+  }
+  silhouette(true);silhouette(false);
+  l([44,63,43,58,47,61],0);l([59,61,63,58,62,63],0);l([46,83,52,85,60,83],0);
+  l([60,86,64,90,65,96],0);l([41,102,45,98,51,98],0);
+  l([40,73,33,71]);l([40,75,32,76]);l([65,72,73,70]);l([65,75,73,76]);
+  for(const [x,y] of [[63,106],[68,107],[72,108],[75,110],[77,113],[77,116],[75,119],[71,121],[65,121],[62,119]])d(x,y,4);
+  // Plant in a ribbed earthenware pot.
+  r(9,91,20,17,0);r(10,92,18,3);poly([11,96,26,96,24,107,14,107]);r(16,97,1,8,0);
+  for(let i=0;i<3;i++){const x=8+i*11,y=82-(i%2)*7;d(x,y,6,0);poly([x-3,y-5,x+3,y-2,x+4,y+4,x-1,y+3]);q(19,92,x,y)}
+  return m;
+}
+// The commuter train sits beyond the embankment, with a radio tower and truss bridge.
+function rail(night){
+  const m=raster(296,128),{p,r,l,d,q,poly,round,sparkle,gull}=pen(m);
+  // Keep 40..255 clear for time above y=93.
+  if(night){d(21,50,10);d(25,46,9,0);sparkle(9,34,2);sparkle(33,59,1);sparkle(285,50,2);sparkle(257,78,1)}
+  else {d(19,50,10);r(5,53,22,1,0);q(25,54,36,54);gull(284,44);gull(264,34,3)}
+  r(6,26,284,1);
+  let seed=4;const rand=n=>{seed=seed*16807%2147483647;return seed%n};
+  for(let x=0;x<296;){
+    const w=rand(10)+5;
+    let y=93+rand(9);
+    if(x+w<41||x>255)y-=rand(24);
+    r(x,y,w,114-y);
+    if(y<91){r(x+2,y-2,w-4,2);if(w>=9)r(x+3,y-5,1,5)}
+    for(let j=y+2;j<107;j+=4)for(let i=x+2;i<x+w-1;i+=3)if(rand(4))r(i,j,1,night?2:1,0);
+    x+=w+1;
+  }
+  // Lattice tower to the right of the digits.
+  q(271,39,271,91);r(270,50,3,16);r(267,62,9,5);r(264,75,15,3);
+  for(let i=0;i<2;i++)l([257+i,101,266+i,78,269+i,63,272-i,63,276-i,78,285-i,101]);
+  q(268,68,275,74);q(269,74,274,69);
+  l([266,79,278,85,262,90,280,94,260,101]);l([276,79,264,85,280,90,262,94,283,101]);
+  r(0,110,296,2,0);r(0,112,296,3);
+  // Train glazing and cars.
+  round(54,97,139,15,5,0);round(56,99,135,11,3);
+  for(let j=0;j<4;j++){
+    let x=58+j*33;
+    for(let i=0;i<5;i++)r(x+i*5,101,4,4,0);
+    r(x+26,101,4,8,0);r(x+31,99,1,11,0);
+  }
+  poly([182,99,193,99,205,108,202,109,182,109]);
+  poly([192,101,198,105,192,105],0);
+  r(58,107,130,1,0);
+  // Arch viaduct and low river reflections.
+  for(let x=-3;x<296;x+=33){
+    for(let j=0;j<33;j++){const k=j-16,y=k*k/28;r(x+j,115,1,Math.round(1+y))}
+    q(x+1,125,x+11,125);q(x+21,126,x+28,126);
+  }
+  return m;
+}
+function analogPlate(m){
+  const {d,q,r}=pen(m);
+  d(62,63,60);d(62,63,57,0);
+  for(let i=0;i<60;i++){
+    const a=i*Math.PI/30,w=i%5===0?3:1;
+    for(let j=i%5===0?45:51;j<=54;j++){
+      const x=Math.round(62+Math.sin(a)*j),y=Math.round(63-Math.cos(a)*j);
+      r(x-(w>>1),y-(w>>1),w,w)
+    }
+  }
+  // A Swiss-style face, longer batons at the quarters.
+  r(59,9,7,11);r(59,107,7,11);r(8,60,11,7);r(106,60,11,7);
+  q(133,14,190,14);q(225,14,246,14);
+  q(134,94,285,94);
+}
+function flipPlate(m){
+  const {d,r,round}=pen(m);
+  for(const x of [5,72,162,229]){
+    round(x,4,62,94,6);
+    r(x,50,62,2,0);
+    for(const b of [x,x+58]){r(b,45,4,12,0);r(b+1,47,2,8)}
+  }
+  d(148,33,5);d(148,69,5);
+  r(6,112,39,2);r(235,112,21,2);
+}
+// Chamfered segments for the rail theme.
+function segment(n,w,h,t){
+  const m=raster(w,h),mask=[63,6,91,79,102,109,125,7,127,111][n];
+  const {poly}=pen(m),cy=Math.floor((h-t)/2),k=t>>1;
+  for(const [bit,x,y,len,vertical] of [[1,1,0,w-2,0],[2,w-t,2,cy+k-2,1],[4,w-t,cy+k+1,h-cy-k-3,1],[8,1,h-t,w-2,0],[16,0,cy+k+1,h-cy-k-3,1],[32,0,2,cy+k-2,1],[64,1,cy,w-2,0]]){
+    if(!(bit&mask))continue;
+
+    if(vertical)poly([x+k,y,x+t-1,y+k,x+t-1,y+len-k-1,x+k,y+len-1,x,y+len-k-1,x,y+k]);
+    else poly([x+k,y,x+len-k-1,y,x+len-1,y+k,x+len-k-1,y+t-1,x+k,y+t-1,x,y+k]);
+  }
+  return m;
+}
+// Soft monoline numerals with fully rounded terminals for the window scene.
+const strokes=[
+'M18 5Q31 5 31 20V50Q31 65 18 65Q5 65 5 50V20Q5 5 18 5',
+'M6 17L21 5V65M7 65H32',
+'M5 19Q5 5 18 5Q31 5 31 19C31 33 6 49 5 65H31',
+'M5 11Q9 5 18 5Q30 5 30 20Q30 34 16 34Q31 34 31 50Q31 65 17 65Q9 65 5 58',
+'M21 5L5 45H32M25 30V65',
+'M30 5H8L6 33Q31 23 31 48Q31 65 17 65Q9 65 5 58',
+'M29 9Q24 5 18 5Q5 5 5 24V48Q5 65 18 65Q31 65 31 48Q31 33 18 33Q5 33 5 48',
+'M5 5H31Q14 39 12 65',
+'M18 34Q6 34 6 19Q6 5 18 5Q30 5 30 19Q30 34 18 34Q5 34 5 50Q5 65 18 65Q31 65 31 50Q31 34 18 34',
+'M7 61Q12 65 18 65Q31 65 31 46V22Q31 5 18 5Q5 5 5 22Q5 37 18 37Q31 37 31 22'
+];
+function softDigit(i) {
+  const m=raster(36,70), c=document.createElement('canvas');c.width=36;c.height=70;
+  const ctx=c.getContext('2d');ctx.lineCap='round';ctx.lineJoin='round';ctx.lineWidth=9;
+  ctx.stroke(new Path2D(strokes[i]));
+  const bytes=ctx.getImageData(0,0,36,70).data;
+  for(let y=0;y<70;y++)for(let x=0;x<36;x++)m.pixel(x,y,bytes[(y*36+x)*4+3]>=128);
+  return m;
+}
+
+const fonts=[large,outlines.map((_,i)=>numeral(i,44,76)),outlines.map((_,i)=>numeral(i,31,58)),outlines.map((_,i)=>softDigit(i)),outlines.map((_,i)=>segment(i,44,57,9))];
+// Each record: backgrounds, font, digit origins, date x, weekday x, footer y, radio x/y, AM/PM x/y.
+const layouts=[
+  [[0,1],0,[5,47,104,146],7,6,101,102,162,104,251,5],
+  [[2,3],0,[112,154,211,253],31,112,207,6,269,7,72,5],
+  [[4,4],1,[14,81,171,238],13,53,149,103,210,105,264,107],
+  [[5,5],2,[133,168,219,254],29,134,229,101,198,5,254,8],
+  [[6,7],3,[7,49,104,146],25,6,101,102,162,104,83,6],
+  [[8,9],4,[44,95,157,208],32,53,149,3,211,4,262,7]
+];
+function plate(i,night){
+  const m=raster(296,128),{r,d,q,sparkle,poly}=pen(m);
+  switch(i){
+    case 0:m.stamp(scenes[+night],188,0);m.stamp(colon,88,7);break;
+    case 1:m.stamp(beacon(night),0,0);m.stamp(colon,195,31);break;
+    case 2:flipPlate(m);break;
+    case 3:analogPlate(m);d(209,47,4);d(209,69,4);break;
+    case 4:
+      m.stamp(windowCat(night),188,0);d(94,46,5);d(94,74,5);
+      q(7,11,75,11);q(114,11,181,11);break;
+    case 5:
+      m.stamp(rail(night),0,0);r(144,44,8,8);r(144,69,8,8);
+      r(6,12,39,2);r(237,12,18,2);break;
+  }
+  return m;
+}
+function detail(i,night){
+  if(i<2)return sky[+night];
+  const m=raster(25,12),{l,q,r,d,sparkle,poly}=pen(m);
+  if(i===4){
+    poly([4,4,6,1,9,1,12,4,15,1,18,1,20,4,12,11]);r(6,3,2,2,0);
+  } else if(i===3){sparkle(12,6,3);r(0,6,6,1);r(19,6,6,1)}
+  else if(i===5){for(let x of [0,8,16])for(let j=0;j<3;j++)l([x+j,1,x+5+j,6,x+j,11])}
+  else {for(let x of [3,11,19])d(x,5.5,2)}
+  return m;
+}
+const backdrops=[],symbols=[];
+for(let t=0;t<6;t++){
+  const count=layouts[t][0][0]===layouts[t][0][1]?1:2;
+  for(let v=0;v<count;v++){backdrops.push(plate(t,!!v));symbols.push(detail(t,!!v))}
+}
+// The hour hand moves 0.5 degree per minute. Quantize endpoints once for both targets.
+function endpoints(count,radius){
+  const xy=[];
+  for(let i=0;i<count;i++){
+    const a=2*Math.PI*i/count;
+    xy.push(Math.round(62+radius*Math.sin(a)),Math.round(63-radius*Math.cos(a)));
+  }
+  return xy;
+}
+const hands=[endpoints(720,32),endpoints(60,48)];
+function analogHands(m,h,min){
+  for(let j=0;j<2;j++){
+    const row=hands[j],index=j===0?(h%12)*60+min:min;
+    const dx=row[index*2]-62,dy=row[index*2+1]-63,n=Math.max(Math.abs(dx),Math.abs(dy)),w=j===0?3:1;
+    for(let i=0;i<=n;i++){
+      const x=62+Math.trunc(dx*i/n),y=63+Math.trunc(dy*i/n);
+      m.rect(x-w,y-w,2*w+1,2*w+1);
+    }
+  }
+  m.disk(62,63,6);m.disk(62,63,2,0);
+}
+const assets={Large:fonts[0],Flip:fonts[1],Compact:fonts[2],Soft:fonts[3],Rail:fonts[4],DateDigit:small,Dot:[period],Weekday:weeks,Wifi:radios,Backdrop:backdrops,Symbol:symbols,Meridiem:sky.slice(2),Waiting:[scenes[0]]};
+function compose(h,m,y,mon,day,weekday,half,connected,theme){
+  const face=raster(296,128),hour=half?(h%12||12):h,night=h<6||h>=18;
+  const [bg,font,xs,top,dx,wx,foot,rx,ry,mx,my]=layouts[theme],idx=bg[+night];
+  face.stamp(backdrops[idx],0,0);
+  face.stamp(half?sky[h<12?2:3]:symbols[idx],mx,my);
+  const digits=[Math.floor(hour/10),hour%10,Math.floor(m/10),m%10];
+  digits.forEach((n,i)=>face.stamp(fonts[font][n],xs[i],top,theme===2?0:1));
+  let x=dx;
+  for(const c of [y,mon,day].map((v,i)=>String(v).padStart(i?2:4,'0')).join('.')){
+    face.stamp(c==='.'?period:small[Number(c)],x,foot+3);x+=c==='.'?5:10;
+  }
+  face.stamp(weeks[weekday],wx,foot);face.stamp(radios[+connected],rx,ry);
+  if(theme===3)analogHands(face,h,m);
+  return face;
+}
+
+function header(){
+  let t='#pragma once\n#include <Arduino.h>\n\n// Generated by extras/DialDesigner.html. 1 = black, padded to whole bytes per row.\nnamespace DialArt {\n';
+  for(const [name,list] of Object.entries(assets)){
+    let g=list[0];
+    t+='\nconstexpr uint16_t '+name+'Width = '+g.w+', '+name+'Height = '+g.h+';\n';
+    t+='const uint8_t '+name+'['+list.length+']['+g.rows.length+'] PROGMEM = {\n';
+    list.forEach((item,i)=>{
+      t+='    { // '+name+' '+i+'\n';
+      for(let j=0;j<item.rows.length;j+=16)t+='        '+Array.from(item.rows.slice(j,j+16),v=>'0x'+v.toString(16).padStart(2,'0')).join(', ')+',\n';
+      t+='    },\n';
+    });
+    t+='};\n';
+  }
+  t+='\n// Layout fields are in logical landscape coordinates.\n';
+  t+='struct Layout {\n    uint8_t day, night, font, x[4], top, dateX, weekdayX, footerY;\n    uint16_t radioX, radioY, markX, markY;\n};\n';
+  t+='constexpr Layout Layouts[] = {\n';
+  for(const [bg,font,xs,top,dx,wx,foot,rx,ry,mx,my] of layouts) {
+    t+='    {'+bg.join(', ')+', '+font+', {'+xs.join(', ')+'}, '+[top,dx,wx,foot,rx,ry,mx,my].join(', ')+'},\n';
+  }
+  t+='};\n';
+  hands.forEach((row,i)=>{
+    t+='\nconst uint8_t '+(i?'MinuteHand':'HourHand')+'['+row.length+'] PROGMEM = {\n';
+    for(let k=0;k<row.length;k+=24)t+='    '+row.slice(k,k+24).join(', ')+',\n';
+    t+='};\n';
+  });
+  return t+'\n}  // namespace DialArt\n';
+}
+function download(href,name){let a=document.createElement('a');a.download=name;a.href=href;a.click()}
+// A device-specific shuffle bag, deterministic for one six-hour block.
+function mix32(x){
+  x=Math.imul(x^(x>>>16),0x7feb352d);
+  x=Math.imul(x^(x>>>15),0x846ca68b);
+  return (x^(x>>>16))>>>0;
+}
+function themeFor(hour,seed){
+  const block=Math.floor(hour/6), key=n=>mix32(seed+Math.imul(n,0x9e3779b9));
+  const bag=[0,1,2,3,4,5];let s=key(block);
+  for(let i=5;i>0;i--){
+    const j=s%(i+1);[bag[i],bag[j]]=[bag[j],bag[i]];s=mix32(s+0x9e3779b9);
+  }
+  if(bag[0]===key(block-1)%6){const k=1+s%4;[bag[0],bag[k]]=[bag[k],bag[0]]}
+  return bag[hour%6];
+}
+function composePreview(canvas,frame) {
+  const c=canvas.getContext('2d');
+  c.fillStyle='white';c.fillRect(0,0,296,128);
+  c.fillStyle='black';
+  for(let y=0;y<128;y++)for(let x=0;x<296;x++)if(frame.read(x,y))c.fillRect(x,y,1,1);
+}
+let manual=0;
+const demoSeed=crypto.getRandomValues(new Uint32Array(1))[0];
+function inputDate(){
+  const d=new Date($('date').value+'T'+$('time').value+':00Z');
+  return Number.isFinite(d.valueOf())&&d.getUTCFullYear()>=1970&&d.getUTCFullYear()<=9999?d:null;
+}
+function setMoment(d){
+  $('date').value=d.toISOString().slice(0,10);$('time').value=d.toISOString().slice(11,16);
+}
+function render(){
+  const d=inputDate();
+  if(!d)return;
+  const h=d.getUTCHours(),m=d.getUTCMinutes(),epochHour=Math.floor(+d/3600000);
+  const selected=manual===null?themeFor(epochHour,demoSeed):manual;
+  const args=[h,m,d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate(),d.getUTCDay(),$('half').checked,$('wifi').checked];
+  let main;
+  choices.forEach((btn,i)=>{
+    const frame=compose(...args,i);composePreview(btn.querySelector('canvas'),frame);
+    btn.setAttribute('aria-pressed',String(selected===i));
+    if(selected===i)main=frame;
+  });
+  composePreview($('view'),main);
+  $('picked').textContent=names[selected];
+  $('auto').setAttribute('aria-pressed',String(manual===null));
+  $('mode').textContent=(manual===null?'整点轮换预览':'单款预览')+'　·　'+(h<6||h>=18?'夜间':'日间');
+  return main.rows;
+}
+const choices=names.map((name,i)=>{
+  const b=document.createElement('button');b.type='button';
+  b.innerHTML='<canvas width="296" height="128"></canvas><span>'+name+'</span>';
+  b.onclick=()=>{manual=i;render()};
+  $('choices').appendChild(b);return b;
+});
+$('auto').onclick=()=>{manual=null;render()};
+$('next').onclick=()=>{
+  const d=inputDate();if(!d)return;
+  d.setUTCHours(d.getUTCHours()+1,0,0,0);
+  if(d.getUTCFullYear()>9999)return;
+  manual=null;setMoment(d);render()
+};
+$('now').onclick=()=>{const d=new Date();setMoment(new Date(+d-d.getTimezoneOffset()*60000));render()};
+$('dusk').onclick=()=>{const d=inputDate();if(d){d.setUTCHours((d.getUTCHours()+12)%24);setMoment(d);render()}};
+$('save').onclick=()=>download($('view').toDataURL(),'Z10Clock-'+$('picked').textContent+'.png');
+$('code').onclick=()=>{const url=URL.createObjectURL(new Blob([header()],{type:'text/plain'}));download(url,'DialArt.h');setTimeout(()=>URL.revokeObjectURL(url),3000)};
+document.querySelector('form').oninput=render;
+render();
+</script></html>

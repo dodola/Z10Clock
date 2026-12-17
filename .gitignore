@@ -1,0 +1,16 @@
+# The local Wi-Fi profile and build products can contain credentials.
+WifiLocal.h
+WifiLocal.h.*
+build*/
+*.bin
+*.elf
+*.map
+*.hex
+*.o
+*.log
+z10-clock.cfg
+z10-clock.tmp
+.env
+.env.*
+.DS_Store
+Thumbs.db
